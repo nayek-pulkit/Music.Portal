@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harmony Music School</title>
+<style>
+/* ===== CSS: basic styling ===== */
+* { box-sizing: border-box; }
+body { font-family: Georgia, "Times New Roman", serif; margin: 0; background: #eef1f5; color: #1c2438; }
+h2 { margin-top: 0; border-left: 5px solid #d4a017; padding-left: 10px; }
+header { background: #22345a; color: #fff; padding: 12px 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 20px; background: #d9dfeb; }
+button { background: #22345a; color: #fff; border: 0; padding: 8px 14px; border-radius: 4px; cursor: pointer; font-family: inherit; text-transform: capitalize; }
+button:hover { opacity: 0.85; }
+button.red { background: #b03a2e; }
+button.green { background: #2e7d4f; }
+button.grey { background: #6b7280; }
+.box { background: #fff; padding: 16px; border-radius: 8px; margin: 16px 20px; box-shadow: 0 1px 4px rgba(0,0,0,0.15); }
+input, select { padding: 8px; margin: 4px 4px 4px 0; border: 1px solid #b5bccb; border-radius: 4px; font-family: inherit; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 8px; border-bottom: 1px solid #dde1ea; text-align: left; }
+th { background: #eef1f5; }
+.table-wrap { overflow-x: auto; }              /* lets wide tables scroll on phones */
+.cards { display: flex; flex-wrap: wrap; gap: 12px; }
+.card { flex: 1 1 140px; background: #eef1f5; padding: 14px; border-radius: 8px; text-align: center; }
+.card b { display: block; font-size: 30px; color: #22345a; }
+.Pending { color: #a8740a; font-weight: bold; }
+.Approved { color: #2e7d4f; font-weight: bold; }
+.Rejected, .Cancelled { color: #b03a2e; font-weight: bold; }
+#msg { margin: 10px 20px; padding: 10px; border-radius: 4px; display: none; }
+.ok { background: #d6efdf; }
+.err { background: #f6d7d3; }
+#authBox { max-width: 380px; margin: 40px auto; }
+.hidden { display: none; }
+@media (max-width: 600px) {                    /* responsive: phones */
+  input, select, #authBox button { width: 100%; }
+  header { flex-direction: column; text-align: center; }
+}
+</style>
+</head>
+<body>
+
+<!-- ===== HTML: the page structure ===== -->
+<div id="msg"></div>
+
+<!-- Login / Register box (shown when nobody is logged in) -->
+<div id="authBox" class="box">
+  <h2>Harmony Music School</h2>
+
+  <div id="loginForm">
+    <h3>Log in</h3>
+    <input id="lEmail" placeholder="Email" autocomplete="off" autocapitalize="off"><br>
+    <input id="lPass" type="password" placeholder="Password" autocomplete="new-password"><br>
+    <button onclick="login()">Log in</button>
+    <p>No account? <a href="#" onclick="toggleAuth()">Register here</a></p>
+    <p><a href="#" onclick="resetData()">Reset demo data</a> (use this if the demo logins are rejected)</p>
+    <small>Demo: admin@music.com / admin123, teacher@music.com / teacher123, student@music.com / student123</small>
+  </div>
+
+  <div id="registerForm" class="hidden">
+    <h3>Create account</h3>
+    <input id="rName" placeholder="Full name"><br>
+    <input id="rEmail" placeholder="Email"><br>
+    <input id="rPass" type="password" placeholder="Password (min 6 characters)"><br>
+    <select id="rRole"><option value="student">Student</option><option value="teacher">Teacher</option></select><br>
+    <button onclick="register()">Register</button>
+    <p>Already registered? <a href="#" onclick="toggleAuth()">Log in</a></p>
+  </div>
+</div>
+
+<!-- Main application (shown after login) -->
+<div id="app" class="hidden">
+  <header>
+    <h1 style="margin:0;font-size:22px">Harmony Music School</h1>
+    <div><span id="who"></span> <button class="grey" onclick="logout()">Log out</button></div>
+  </header>
+  <nav id="nav"></nav>
+  <div id="content"></div>
+</div>
+
+<script>
+/* ===== JAVASCRIPT ===== */
+
+// ---------- 1. DATA (saved in the browser with localStorage) ----------
+const INSTRUMENTS = ["Piano", "Guitar", "Violin", "Drums", "Voice"];
+
+// Which pages each role may open (role-based access)
+const menus = {
+  admin:   ["dashboard", "users", "courses", "bookings", "reports"],
+  teacher: ["dashboard", "courses", "bookings"],
+  student: ["dashboard", "courses", "bookings"]
+};
+
+// Safe storage helpers: if the browser blocks localStorage (some previews do), use memory instead
+const memory = {};
+function readStore(key) { try { return localStorage.getItem(key); } catch (e) { return memory[key] || null; } }
+function writeStore(key, value) { try { localStorage.setItem(key, value); } catch (e) { memory[key] = value; } }
+function removeStore(key) { try { localStorage.removeItem(key); } catch (e) { delete memory[key]; } }
+
+let db = JSON.parse(readStore("musicDB"));   // text -> object
+if (!db) {                                              // first visit: create starter data
+  db = {
+    users: [
+      { id: 1, name: "Admin", email: "admin@music.com", password: "admin123", role: "admin" },
+      { id: 2, name: "Teacher Tom", email: "teacher@music.com", password: "teacher123", role: "teacher" },
+      { id: 3, name: "Student Sam", email: "student@music.com", password: "student123", role: "student" }
+    ],
+    courses: [
+      { id: 1, title: "Piano for Beginners", instrument: "Piano", teacherId: 2, price: 50 }
+    ],
+    bookings: [],
+    notifications: []
+  };
+  save();
+}
+let me = JSON.parse(readStore("musicUser"));  // the logged-in user (or null)
+
+// ---------- 2. SMALL HELPER FUNCTIONS ----------
+function $(id) { return document.getElementById(id); }
+function save() { writeStore("musicDB", JSON.stringify(db)); }   // object -> text
+
+function getById(list, id) {                  // find one record by its id
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].id == id) { return list[i]; }
+  }
+  return null;
+}
+function findUserByEmail(email) {
+  for (let i = 0; i < db.users.length; i++) {
+    if (db.users[i].email == email) { return db.users[i]; }
+  }
+  return null;
+}
+function showMsg(text, good) {                // confirmation / error message
+  const m = $("msg");
+  m.textContent = text;
+  m.className = good ? "ok" : "err";
+  m.style.display = "block";
+  setTimeout(function () { m.style.display = "none"; }, 3500);
+}
+function notify(userId, text) {               // saves a notification for one user
+  db.notifications.push({ userId: userId, text: text, time: new Date().toLocaleString() });
+}
+function options(list) {                      // builds <option> tags from an array
+  let html = "";
+  for (let i = 0; i < list.length; i++) { html += "<option>" + list[i] + "</option>"; }
+  return html;
+}
+function validEmail(email) { return email.includes("@") && email.includes(".") && email.length > 5; }
+
+// ---------- 3. REGISTER / LOGIN / LOGOUT ----------
+function toggleAuth() {
+  $("loginForm").classList.toggle("hidden");
+  $("registerForm").classList.toggle("hidden");
+}
+
+function register() {
+  const name = $("rName").value.trim();
+  const email = $("rEmail").value.trim().toLowerCase();
+  const pass = $("rPass").value;
+  const role = $("rRole").value;
+
+  // validation
+  if (name.length < 2) { return showMsg("Name must have at least 2 characters.", false); }
+  if (!validEmail(email)) { return showMsg("Enter a valid email address.", false); }
+  if (pass.length < 6) { return showMsg("Password must have at least 6 characters.", false); }
+  if (findUserByEmail(email)) { return showMsg("This email is already registered.", false); }
+
+  db.users.push({ id: Date.now(), name: name, email: email, password: pass, role: role });
+  save();
+  showMsg("Account created. Please log in.", true);
+  toggleAuth();
+}
+
+function login() {
+  const email = $("lEmail").value.trim().toLowerCase();
+  const pass = $("lPass").value.trim();
+  const user = findUserByEmail(email);
+  if (!user || user.password != pass) { return showMsg("Wrong email or password. Check the demo logins, or click Reset demo data.", false); }
+  me = user;
+  writeStore("musicUser", JSON.stringify(me));   // stay logged in after refresh
+  startApp();
+}
+
+// Erases all saved data and restores the three demo accounts
+function resetData() {
+  if (!confirm("This erases all saved data and restores the demo accounts. Continue?")) { return; }
+  removeStore("musicDB");
+  removeStore("musicUser");
+  location.reload();
+}
+
+function logout() {
+  removeStore("musicUser");
+  me = null;
+  $("app").classList.add("hidden");
+  $("authBox").classList.remove("hidden");
+}
+
+function startApp() {
+  $("authBox").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  $("who").textContent = me.name + " (" + me.role + ")";
+  const pages = menus[me.role];               // only the pages this role may see
+  let html = "";
+  for (let i = 0; i < pages.length; i++) {
+    html += '<button onclick="show(\'' + pages[i] + '\')">' + pages[i] + "</button>";
+  }
+  $("nav").innerHTML = html;
+  show("dashboard");
+}
+
+// Decides which page to draw, and blocks pages the role is not allowed to open
+function show(page) {
+  if (!menus[me.role].includes(page)) { return showMsg("Access denied.", false); }
+  if (page == "dashboard") { dashboardPage(); }
+  if (page == "users") { usersPage(); }
+  if (page == "courses") { coursesPage(); }
+  if (page == "bookings") { bookingsPage(); }
+  if (page == "reports") { reportsPage(); }
+}
+
+// ---------- 4. DASHBOARD ----------
+function card(label, number) { return '<div class="card"><b>' + number + "</b>" + label + "</div>"; }
+
+function countRole(role) {
+  let n = 0;
+  for (let i = 0; i < db.users.length; i++) { if (db.users[i].role == role) { n++; } }
+  return n;
+}
+
+// Returns only the bookings this user is allowed to see
+function visibleBookings() {
+  const out = [];
+  for (let i = 0; i < db.bookings.length; i++) {
+    const b = db.bookings[i];
+    const c = getById(db.courses, b.courseId);
+    if (me.role == "admin") { out.push(b); }
+    else if (me.role == "student" && b.studentId == me.id) { out.push(b); }
+    else if (me.role == "teacher" && c && c.teacherId == me.id) { out.push(b); }
+  }
+  return out;
+}
+
+function dashboardPage() {
+  const list = visibleBookings();
+  let pending = 0;
+  for (let i = 0; i < list.length; i++) { if (list[i].status == "Pending") { pending++; } }
+
+  let cards = card("Courses", db.courses.length) + card("Bookings", list.length) + card("Pending", pending);
+  if (me.role == "admin") { cards = card("Students", countRole("student")) + card("Teachers", countRole("teacher")) + cards; }
+
+  let notes = "";                              // latest 5 notifications for this user (newest first)
+  let shown = 0;
+  for (let i = db.notifications.length - 1; i >= 0 && shown < 5; i--) {
+    const n = db.notifications[i];
+    if (n.userId == me.id) { notes += "<li>" + n.text + " <small>(" + n.time + ")</small></li>"; shown++; }
+  }
+  if (notes == "") { notes = "<li>No notifications yet.</li>"; }
+
+  $("content").innerHTML = '<div class="box"><h2>Welcome, ' + me.name + '</h2><div class="cards">' + cards + "</div></div>" +
+    '<div class="box"><h2>Notifications</h2><ul>' + notes + "</ul></div>";
+}
+
+// ---------- 5. USERS (admin only): full CRUD + search/filter ----------
+function usersPage() {
+  $("content").innerHTML =
+    '<div class="box"><h2>Add / edit user</h2>' +
+    '<input type="hidden" id="uId">' +
+    '<input id="uName" placeholder="Name"> <input id="uEmail" placeholder="Email"> <input id="uPass" placeholder="Password">' +
+    '<select id="uRole"><option>student</option><option>teacher</option><option>admin</option></select> ' +
+    '<button onclick="saveUser()">Save user</button> <button class="grey" onclick="usersPage()">Clear</button></div>' +
+    '<div class="box"><h2>All users</h2>' +
+    '<input id="uSearch" placeholder="Search name or email" oninput="drawUsers()">' +
+    '<select id="uFilter" onchange="drawUsers()"><option value="">All roles</option><option>student</option><option>teacher</option><option>admin</option></select>' +
+    '<div class="table-wrap" id="uTable"></div></div>';
+  drawUsers();
+}
+
+function drawUsers() {
+  const text = $("uSearch").value.toLowerCase();
+  const role = $("uFilter").value;
+  let rows = "";
+  for (let i = 0; i < db.users.length; i++) {
+    const u = db.users[i];
+    const matches = (u.name + u.email).toLowerCase().includes(text);
+    if (matches && (role == "" || u.role == role)) {
+      rows += "<tr><td>" + u.name + "</td><td>" + u.email + "</td><td>" + u.role + "</td><td>" +
+        '<button onclick="editUser(' + u.id + ')">Edit</button> <button class="red" onclick="deleteUser(' + u.id + ')">Delete</button></td></tr>';
+    }
+  }
+  if (rows == "") { rows = '<tr><td colspan="4">No users found.</td></tr>'; }
+  $("uTable").innerHTML = "<table><tr><th>Name</th><th>Email</th><th>Role</th><th>Actions</th></tr>" + rows + "</table>";
+}
+
+function saveUser() {
+  const id = $("uId").value;                   // empty = new user, filled = editing
+  const name = $("uName").value.trim();
+  const email = $("uEmail").value.trim().toLowerCase();
+  const pass = $("uPass").value;
+  const role = $("uRole").value;
+
+  if (name.length < 2) { return showMsg("Name must have at least 2 characters.", false); }
+  if (!validEmail(email)) { return showMsg("Enter a valid email address.", false); }
+  if (pass.length < 6) { return showMsg("Password must have at least 6 characters.", false); }
+  const other = findUserByEmail(email);
+  if (other && other.id != id) { return showMsg("This email is already used.", false); }
+
+  if (id == "") {                              // CREATE
+    db.users.push({ id: Date.now(), name: name, email: email, password: pass, role: role });
+    showMsg("User added.", true);
+  } else {                                     // UPDATE
+    const u = getById(db.users, id);
+    if (u.id == me.id && role != me.role) { return showMsg("You cannot change your own role.", false); }
+    u.name = name; u.email = email; u.password = pass; u.role = role;
+    showMsg("User updated.", true);
+  }
+  save();
+  usersPage();
+}
+
+function editUser(id) {                        // fills the form with the user's data
+  const u = getById(db.users, id);
+  $("uId").value = u.id; $("uName").value = u.name; $("uEmail").value = u.email;
+  $("uPass").value = u.password; $("uRole").value = u.role;
+  window.scrollTo(0, 0);
+}
+
+function deleteUser(id) {                      // DELETE
+  if (id == me.id) { return showMsg("You cannot delete your own account.", false); }
+  if (!confirm("Delete this user?")) { return; }
+  db.users = db.users.filter(function (u) { return u.id != id; });   // keep everyone except this id
+  save();
+  showMsg("User deleted.", true);
+  usersPage();
+}
+
+// ---------- 6. COURSES: admin has full CRUD, others can view/search ----------
+function coursesPage() {
+  let form = "";
+  if (me.role == "admin") {
+    let teachers = "";
+    for (let i = 0; i < db.users.length; i++) {
+      if (db.users[i].role == "teacher") { teachers += '<option value="' + db.users[i].id + '">' + db.users[i].name + "</option>"; }
+    }
+    form = '<div class="box"><h2>Add / edit course</h2><input type="hidden" id="cId">' +
+      '<input id="cTitle" placeholder="Course title"> <select id="cInstr">' + options(INSTRUMENTS) + "</select> " +
+      '<select id="cTeacher">' + teachers + "</select> " +
+      '<input id="cPrice" type="number" placeholder="Price per lesson"> ' +
+      '<button onclick="saveCourse()">Save course</button> <button class="grey" onclick="coursesPage()">Clear</button></div>';
+  }
+  $("content").innerHTML = form + '<div class="box"><h2>Courses</h2>' +
+    '<input id="cSearch" placeholder="Search by title" oninput="drawCourses()">' +
+    '<select id="cFilter" onchange="drawCourses()"><option value="">All instruments</option>' + options(INSTRUMENTS) + "</select>" +
+    '<div class="table-wrap" id="cTable"></div></div>';
+  drawCourses();
+}
+
+function drawCourses() {
+  const text = $("cSearch").value.toLowerCase();
+  const instr = $("cFilter").value;
+  let rows = "";
+  for (let i = 0; i < db.courses.length; i++) {
+    const c = db.courses[i];
+    if (c.title.toLowerCase().includes(text) && (instr == "" || c.instrument == instr)) {
+      const t = getById(db.users, c.teacherId);
+      let act = "";
+      if (me.role == "admin") {
+        act = '<button onclick="editCourse(' + c.id + ')">Edit</button> <button class="red" onclick="deleteCourse(' + c.id + ')">Delete</button>';
+      }
+      rows += "<tr><td>" + c.title + "</td><td>" + c.instrument + "</td><td>" + (t ? t.name : "(none)") + "</td><td>" + c.price + "</td><td>" + act + "</td></tr>";
+    }
+  }
+  if (rows == "") { rows = '<tr><td colspan="5">No courses found.</td></tr>'; }
+  $("cTable").innerHTML = "<table><tr><th>Title</th><th>Instrument</th><th>Teacher</th><th>Price</th><th></th></tr>" + rows + "</table>";
+}
+
+function saveCourse() {
+  const id = $("cId").value;
+  const title = $("cTitle").value.trim();
+  const instrument = $("cInstr").value;
+  const teacherId = $("cTeacher").value;
+  const price = Number($("cPrice").value);
+
+  if (title.length < 3) { return showMsg("Course title must have at least 3 characters.", false); }
+  if (teacherId == "") { return showMsg("Add a teacher account first.", false); }
+  if (!(price > 0)) { return showMsg("Price must be greater than 0.", false); }
+
+  if (id == "") {
+    db.courses.push({ id: Date.now(), title: title, instrument: instrument, teacherId: Number(teacherId), price: price });
+    showMsg("Course added.", true);
+  } else {
+    const c = getById(db.courses, id);
+    c.title = title; c.instrument = instrument; c.teacherId = Number(teacherId); c.price = price;
+    showMsg("Course updated.", true);
+  }
+  save();
+  coursesPage();
+}
+
+function editCourse(id) {
+  const c = getById(db.courses, id);
+  $("cId").value = c.id; $("cTitle").value = c.title; $("cInstr").value = c.instrument;
+  $("cTeacher").value = c.teacherId; $("cPrice").value = c.price;
+  window.scrollTo(0, 0);
+}
+
+function deleteCourse(id) {
+  for (let i = 0; i < db.bookings.length; i++) {
+    if (db.bookings[i].courseId == id) { return showMsg("This course has bookings and cannot be deleted.", false); }
+  }
+  if (!confirm("Delete this course?")) { return; }
+  db.courses = db.courses.filter(function (c) { return c.id != id; });
+  save();
+  showMsg("Course deleted.", true);
+  coursesPage();
+}
+
+// ---------- 7. BOOKINGS: request -> approve/reject -> status tracking ----------
+function bookingsPage() {
+  let form = "";
+  if (me.role == "student") {                  // only students can request lessons
+    let opts = "";
+    for (let i = 0; i < db.courses.length; i++) {
+      opts += '<option value="' + db.courses[i].id + '">' + db.courses[i].title + " (" + db.courses[i].price + ")</option>";
+    }
+    form = '<div class="box"><h2>Request a lesson</h2><select id="bCourse">' + opts + "</select> " +
+      '<input type="date" id="bDate"> <button onclick="requestBooking()">Request lesson</button></div>';
+  }
+  $("content").innerHTML = form + '<div class="box"><h2>Bookings</h2>' +
+    '<select id="bFilter" onchange="drawBookings()"><option value="">All statuses</option><option>Pending</option><option>Approved</option><option>Rejected</option><option>Cancelled</option></select>' +
+    '<div class="table-wrap" id="bTable"></div></div>';
+  drawBookings();
+}
+
+function drawBookings() {
+  const status = $("bFilter").value;
+  const list = visibleBookings();
+  let rows = "";
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
+    if (status != "" && b.status != status) { continue; }   // skip: does not match filter
+    const s = getById(db.users, b.studentId);
+    const c = getById(db.courses, b.courseId);
+    let act = "";
+    if (b.status == "Pending") {
+      if (me.role == "student") {
+        act += "<button class=\"grey\" onclick=\"setStatus(" + b.id + ",'Cancelled')\">Cancel</button> ";
+      } else {
+        act += "<button class=\"green\" onclick=\"setStatus(" + b.id + ",'Approved')\">Approve</button> " +
+               "<button class=\"red\" onclick=\"setStatus(" + b.id + ",'Rejected')\">Reject</button> ";
+      }
+    }
+    if (me.role == "admin") { act += '<button class="red" onclick="deleteBooking(' + b.id + ')">Delete</button>'; }
+    rows += "<tr><td>" + (s ? s.name : "(deleted)") + "</td><td>" + (c ? c.title : "(deleted)") + "</td><td>" + b.date +
+      '</td><td class="' + b.status + '">' + b.status + "</td><td>" + act + "</td></tr>";
+  }
+  if (rows == "") { rows = '<tr><td colspan="5">No bookings found.</td></tr>'; }
+  $("bTable").innerHTML = "<table><tr><th>Student</th><th>Course</th><th>Date</th><th>Status</th><th>Actions</th></tr>" + rows + "</table>";
+}
+
+function requestBooking() {
+  const courseId = $("bCourse").value;
+  const date = $("bDate").value;
+  const today = new Date().toISOString().slice(0, 10);     // e.g. "2026-11-25"
+
+  if (courseId == "") { return showMsg("Choose a course.", false); }
+  if (date == "") { return showMsg("Choose a date.", false); }
+  if (date < today) { return showMsg("The date cannot be in the past.", false); }
+  for (let i = 0; i < db.bookings.length; i++) {           // block duplicates
+    const b = db.bookings[i];
+    if (b.studentId == me.id && b.courseId == courseId && b.date == date && (b.status == "Pending" || b.status == "Approved")) {
+      return showMsg("You already booked this course on that date.", false);
+    }
+  }
+  db.bookings.push({ id: Date.now(), studentId: me.id, courseId: Number(courseId), date: date, status: "Pending" });
+  const c = getById(db.courses, courseId);
+  notify(c.teacherId, me.name + " requested " + c.title + " on " + date + ".");
+  notify(me.id, "Your request for " + c.title + " on " + date + " was sent.");
+  save();
+  showMsg("Request sent. Status: Pending.", true);
+  bookingsPage();
+}
+
+function setStatus(id, status) {
+  const b = getById(db.bookings, id);
+  const c = getById(db.courses, b.courseId);
+  b.status = status;
+  notify(b.studentId, "Your booking for " + (c ? c.title : "a course") + " on " + b.date + " is now " + status + ".");
+  save();
+  showMsg("Booking " + status.toLowerCase() + ". The student has been notified.", true);
+  bookingsPage();
+}
+
+function deleteBooking(id) {
+  if (!confirm("Delete this booking?")) { return; }
+  db.bookings = db.bookings.filter(function (b) { return b.id != id; });
+  save();
+  showMsg("Booking deleted.", true);
+  bookingsPage();
+}
+
+// ---------- 8. REPORTS (admin only) ----------
+function reportsPage() {
+  const status = { Pending: 0, Approved: 0, Rejected: 0, Cancelled: 0 };
+  const perCourse = {};
+  let income = 0;
+  for (let i = 0; i < db.bookings.length; i++) {
+    const b = db.bookings[i];
+    const c = getById(db.courses, b.courseId);
+    const title = c ? c.title : "(deleted)";
+    status[b.status]++;
+    perCourse[title] = (perCourse[title] || 0) + 1;
+    if (b.status == "Approved" && c) { income += c.price; }
+  }
+  let r1 = "";
+  for (const s in status) { r1 += "<tr><td>" + s + "</td><td>" + status[s] + "</td></tr>"; }
+  let r2 = "";
+  for (const t in perCourse) { r2 += "<tr><td>" + t + "</td><td>" + perCourse[t] + "</td></tr>"; }
+  if (r2 == "") { r2 = '<tr><td colspan="2">No bookings yet.</td></tr>'; }
+
+  $("content").innerHTML = '<div class="box"><h2>Reports</h2><div class="cards">' +
+    card("Students", countRole("student")) + card("Teachers", countRole("teacher")) + card("Income (approved)", income) + "</div></div>" +
+    '<div class="box"><h3>Bookings by status</h3><table><tr><th>Status</th><th>Total</th></tr>' + r1 + "</table></div>" +
+    '<div class="box"><h3>Bookings per course</h3><table><tr><th>Course</th><th>Total</th></tr>' + r2 + "</table>" +
+    '<p><button onclick="window.print()">Print report</button></p></div>';
+}
+
+// ---------- 9. START: if someone is already logged in, skip the login screen ----------
+if (me) { startApp(); }
+</script>
+</body>
+</html>
